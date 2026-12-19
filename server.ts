@@ -70,7 +70,17 @@ interface TvMazeEpisode {
 }
 
 interface TvMazeCastEntry {
-  person?: { name?: string };
+  person?: {
+    name?: string;
+    image?: { medium?: string; original?: string } | null;
+  };
+  character?: { name?: string } | null;
+}
+
+interface CastMember {
+  name: string;
+  character?: string;
+  imageUrl?: string;
 }
 
 interface TvMazeAka {
@@ -126,6 +136,7 @@ interface MonthMeta {
 
 interface MappedDrama {
   dramaId: string;
+  showId?: number;
   title: string;
   originalTitle: string;
   alternateTitles: string[];
@@ -140,6 +151,7 @@ interface MappedDrama {
   network: string;
   genres: string[];
   cast: string[];
+  castDetails?: CastMember[];
   synopsis: string;
   summaryEn: string;
   synopsisLang: 'fr' | 'en';
@@ -165,6 +177,52 @@ const translationCache = new Map<string, string>();
 const imdbRatingsCache = new Map<string, { rating: string; cachedAt: number }>();
 const imdbIdLookupCache = new Map<string, string>(); // `${title}|${year}` -> tconst or ''
 const IMDB_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Lean in-memory cast cache (24h TTL, capped at 300 entries for free-tier RAM)
+const castCache = new Map<string, { items: CastMember[]; cachedAt: number }>();
+const CAST_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CAST_CACHE_MAX_ENTRIES = 300;
+
+function sanitizeCastImageUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('http://static.tvmaze.com/')) {
+    return trimmed.replace(/^http:\/\//, 'https://');
+  }
+  return undefined;
+}
+
+function extractCastDetails(entries: TvMazeCastEntry[] | undefined): CastMember[] {
+  if (!Array.isArray(entries)) return [];
+  const seen = new Set<string>();
+  const result: CastMember[] = [];
+  for (const entry of entries) {
+    const name = entry.person?.name?.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const character = entry.character?.name?.trim() || undefined;
+    const imageUrl = sanitizeCastImageUrl(entry.person?.image?.medium || entry.person?.image?.original);
+    result.push({
+      name: name.slice(0, 80),
+      ...(character ? { character: character.slice(0, 80) } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+    });
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
+function setCastCacheEntry(key: string, items: CastMember[]) {
+  if (castCache.size >= CAST_CACHE_MAX_ENTRIES) {
+    const oldestKey = castCache.keys().next().value;
+    if (oldestKey) castCache.delete(oldestKey);
+  }
+  castCache.set(key, { items, cachedAt: Date.now() });
+}
 
 async function streamImdbRatingsForIds(targetIds: Set<string>): Promise<Map<string, string>> {
   const found = new Map<string, string>();
@@ -590,15 +648,8 @@ function mapShowToDrama(
       : [];
 
   const genres = translateGenres(show.genres);
-  const cast = Array.isArray(show._embedded?.cast)
-    ? Array.from(
-        new Set(
-          show._embedded!.cast
-            .map((entry) => entry.person?.name?.trim())
-            .filter((name): name is string => Boolean(name)),
-        ),
-      ).slice(0, 6)
-    : [];
+  const castDetails = extractCastDetails(show._embedded?.cast);
+  const cast = castDetails.map((member) => member.name).slice(0, 8);
 
   const runtime = show.averageRuntime || show.runtime || 65;
   const yearFromPremiered = show.premiered ? Number(show.premiered.slice(0, 4)) : new Date().getFullYear();
@@ -646,6 +697,7 @@ function mapShowToDrama(
 
   return {
     dramaId,
+    showId: show.id,
     title,
     originalTitle,
     alternateTitles,
@@ -660,6 +712,7 @@ function mapShowToDrama(
     network: networkName.slice(0, 60),
     genres,
     cast,
+    castDetails,
     synopsis: cachedFr || rawSummary || fallbackFr,
     summaryEn: rawSummary,
     synopsisLang: cachedFr || !rawSummary ? 'fr' : 'en',
@@ -1017,6 +1070,74 @@ async function createServer() {
 
     const { translations, warning } = await translateSynopsesBatch(items);
     res.json({ translations, warning });
+  });
+
+  // Route 4: Lightweight cached cast lookup (portraits, real names, character names) for already-cached dramas
+  app.get('/api/kdrama/cast', async (req, res) => {
+    const rawShowId = typeof req.query.showId === 'string' ? req.query.showId.trim() : '';
+    const parsedShowId = /^\d+$/.test(rawShowId) ? Number(rawShowId) : 0;
+    const validShowId = Number.isInteger(parsedShowId) && parsedShowId > 0 ? parsedShowId : 0;
+    const rawTitle = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 120) : '';
+
+    if (!validShowId && rawTitle.length < 2) {
+      res.status(400).json({ error: 'Paramètre showId ou title requis.', castDetails: [] });
+      return;
+    }
+
+    const cacheKey = validShowId ? `id:${validShowId}` : `title:${rawTitle.toLowerCase()}`;
+    const cached = castCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < CAST_CACHE_TTL_MS) {
+      res.json({ castDetails: cached.items });
+      return;
+    }
+
+    try {
+      let targetId = validShowId;
+      let castEntries: TvMazeCastEntry[] = [];
+
+      if (targetId > 0) {
+        const result = await fetchJson<TvMazeCastEntry[]>(`${TVMAZE_BASE}/shows/${targetId}/cast`);
+        if (Array.isArray(result)) {
+          castEntries = result;
+        }
+      }
+
+      if (castEntries.length === 0 && rawTitle.length >= 2) {
+        const searchResults = await fetchJson<TvMazeSearchEntry[]>(
+          `${TVMAZE_BASE}/search/shows?q=${encodeURIComponent(rawTitle)}`,
+        );
+        if (Array.isArray(searchResults) && searchResults.length > 0) {
+          const normalizedQuery = rawTitle.toLowerCase();
+          const koreanMatches = searchResults.filter(
+            (entry) => isKoreanShow(entry.show) && isScriptedDrama(entry.show),
+          );
+          const pool = koreanMatches.length > 0 ? koreanMatches : searchResults;
+          const exactMatch = pool.find(
+            (entry) => (entry.show.name || '').trim().toLowerCase() === normalizedQuery,
+          );
+          const best = exactMatch || pool[0];
+          if (best?.show?.id && best.show.id !== targetId) {
+            targetId = best.show.id;
+            const fetched = await fetchJson<TvMazeCastEntry[]>(`${TVMAZE_BASE}/shows/${targetId}/cast`);
+            if (Array.isArray(fetched)) {
+              castEntries = fetched;
+            }
+          }
+        }
+      }
+
+      const castDetails = extractCastDetails(castEntries);
+      setCastCacheEntry(cacheKey, castDetails);
+      if (targetId > 0) {
+        setCastCacheEntry(`id:${targetId}`, castDetails);
+      }
+
+      res.json({ castDetails, ...(targetId > 0 ? { showId: targetId } : {}) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error('[DramaListe Cast Error]', msg);
+      res.status(502).json({ error: 'Impossible de charger la distribution.', castDetails: [] });
+    }
   });
 
   if (!isProduction) {

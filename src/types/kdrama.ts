@@ -49,8 +49,15 @@ export interface ThreeMonthEntry {
   roleLabel: string; // Passé | Présent | Futur
 }
 
+export interface CastMember {
+  name: string;
+  character?: string;
+  imageUrl?: string;
+}
+
 export interface KdramaItem {
   dramaId: string;
+  showId?: number;
   title: string;
   originalTitle: string;
   alternateTitles?: string[];
@@ -65,6 +72,7 @@ export interface KdramaItem {
   network: string;
   genres: string[];
   cast: string[];
+  castDetails?: CastMember[];
   synopsis: string;
   summaryEn?: string;
   synopsisLang?: 'fr' | 'en';

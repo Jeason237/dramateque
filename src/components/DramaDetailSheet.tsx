@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BellRing,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Heart,
   Languages,
@@ -18,6 +20,7 @@ import { MOOD_OPTIONS } from '../data/seedCatalog';
 import {
   AirStatus,
   WatchStatus,
+  type CastMember,
   type KdramaItem,
   type StoredWatchStatus,
   type UserDramaProgress,
@@ -48,6 +51,13 @@ const AIR_LABELS: Record<AirStatus, string> = {
   [AirStatus.ENDED]: 'Diffusion terminée',
 };
 
+function getActorInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
 export function DramaDetailSheet({
   drama,
   progress,
@@ -57,10 +67,67 @@ export function DramaDetailSheet({
   onTranslateSynopsis,
 }: DramaDetailSheetProps) {
   const [noteDraft, setNoteDraft] = useState(progress?.personalNote ?? '');
+  const [fetchedCast, setFetchedCast] = useState<CastMember[] | null>(null);
+  const [isLoadingCast, setIsLoadingCast] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const castScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setNoteDraft(progress?.personalNote ?? '');
   }, [drama?.dramaId, progress?.personalNote]);
+
+  useEffect(() => {
+    setFailedImages({});
+    setFetchedCast(null);
+    if (castScrollRef.current) {
+      castScrollRef.current.scrollLeft = 0;
+    }
+
+    if (!drama) {
+      setIsLoadingCast(false);
+      return;
+    }
+
+    // Already enriched with castDetails from TVMaze sync/search
+    if (Array.isArray(drama.castDetails)) {
+      setIsLoadingCast(false);
+      return;
+    }
+
+    // Live fallback for dramas cached locally before castDetails existed
+    const params = new URLSearchParams();
+    if (drama.showId && drama.showId > 0) {
+      params.set('showId', String(drama.showId));
+    }
+    if (drama.title.trim().length >= 2) {
+      params.set('title', drama.title.trim());
+    }
+    if (!params.has('showId') && !params.has('title')) {
+      setIsLoadingCast(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsLoadingCast(true);
+
+    fetch(`/api/kdrama/cast?${params.toString()}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { castDetails?: CastMember[] } | null) => {
+        if (!controller.signal.aborted && Array.isArray(data?.castDetails) && data.castDetails.length > 0) {
+          setFetchedCast(data.castDetails);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingCast(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [drama?.dramaId, drama?.showId, drama?.title, drama?.castDetails]);
 
   useEffect(() => {
     if (!drama) return;
@@ -72,6 +139,23 @@ export function DramaDetailSheet({
   }, [drama, onClose]);
 
   if (!drama) return null;
+
+  const displayedCast: CastMember[] =
+    Array.isArray(drama.castDetails) && drama.castDetails.length > 0
+      ? drama.castDetails
+      : fetchedCast && fetchedCast.length > 0
+        ? fetchedCast
+        : drama.cast.map((name) => ({ name }));
+
+  const scrollCast = (direction: 'prev' | 'next') => {
+    const el = castScrollRef.current;
+    if (!el) return;
+    const distance = Math.max(240, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({
+      left: direction === 'next' ? distance : -distance,
+      behavior: 'smooth',
+    });
+  };
 
   const isFav = Boolean(progress?.isFavorite);
   const isNotifying = Boolean(progress?.notifyNewEpisodes);
@@ -285,13 +369,6 @@ export function DramaDetailSheet({
                 ) : null}
               </div>
 
-              {drama.cast.length > 0 ? (
-                <div className="text-sm">
-                  <span className="text-[#9CA3B4]">Distribution : </span>
-                  <span className="text-[#F4F4F6]">{drama.cast.join(' · ')}</span>
-                </div>
-              ) : null}
-
               {drama.sourceUrl ? (
                 <a
                   href={drama.sourceUrl}
@@ -305,6 +382,101 @@ export function DramaDetailSheet({
               ) : null}
             </div>
           </div>
+
+          {/* Main cast carousel */}
+          {displayedCast.length > 0 || isLoadingCast ? (
+            <section className="space-y-3 pt-4 border-t border-white/[0.08]" aria-label="Acteurs principaux">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-baseline gap-2.5 min-w-0">
+                  <h3 className="font-display text-base font-semibold text-[#F4F4F6]">
+                    Acteurs principaux
+                  </h3>
+                  {displayedCast.length > 0 ? (
+                    <span className="text-xs text-[#9CA3B4] font-mono tabular-nums">
+                      {displayedCast.length}
+                    </span>
+                  ) : null}
+                </div>
+                {displayedCast.length > 3 ? (
+                  <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => scrollCast('prev')}
+                      aria-label="Acteurs précédents"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => scrollCast('next')}
+                      aria-label="Acteurs suivants"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-[#F4F4F6] transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              <div
+                ref={castScrollRef}
+                className="flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1 -mx-5 px-5 sm:mx-0 sm:px-0"
+              >
+                {isLoadingCast && displayedCast.every((m) => !m.imageUrl && !m.character)
+                  ? Array.from({ length: 6 }, (_, idx) => (
+                      <div key={`cast-skel-${idx}`} className="w-[104px] sm:w-[116px] shrink-0 snap-start">
+                        <div className="aspect-[3/4] rounded-xl bg-white/[0.05] border border-white/[0.06] animate-pulse" />
+                        <div className="mt-2 h-3 w-4/5 rounded bg-white/[0.06] animate-pulse" />
+                        <div className="mt-1.5 h-2.5 w-3/5 rounded bg-white/[0.04] animate-pulse" />
+                      </div>
+                    ))
+                  : displayedCast.map((actor) => {
+                      const imgKey = `${drama.dramaId}:${actor.name}`;
+                      const showImage = Boolean(actor.imageUrl) && !failedImages[imgKey];
+                      return (
+                        <article
+                          key={actor.name}
+                          className="w-[104px] sm:w-[116px] shrink-0 snap-start"
+                        >
+                          <div className="aspect-[3/4] rounded-xl overflow-hidden bg-[#0E1015] border border-white/[0.08] relative">
+                            {showImage ? (
+                              <img
+                                src={actor.imageUrl}
+                                alt={actor.name}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setFailedImages((prev) => ({ ...prev, [imgKey]: true }))
+                                }
+                                className="w-full h-full object-cover object-top"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#1D212D] to-[#0E1015] text-[#9CA3B4] font-display text-lg font-bold tracking-wide select-none">
+                                {getActorInitials(actor.name)}
+                              </div>
+                            )}
+                          </div>
+                          <p
+                            className="mt-2 text-xs font-semibold text-[#F4F4F6] leading-snug line-clamp-2"
+                            title={actor.name}
+                          >
+                            {actor.name}
+                          </p>
+                          {actor.character ? (
+                            <p
+                              className="text-[11px] text-[#9CA3B4] truncate mt-0.5"
+                              title={actor.character}
+                            >
+                              {actor.character}
+                            </p>
+                          ) : null}
+                        </article>
+                      );
+                    })}
+              </div>
+            </section>
+          ) : null}
 
           {/* Watch status selector STRICTLY guarded by releasedEpisodes */}
           <section className="space-y-3 pt-4 border-t border-white/[0.08]">
