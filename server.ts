@@ -2,6 +2,9 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import readline from 'readline';
+import { Readable } from 'stream';
+import type { ReadableStream as WebReadableStream } from 'stream/web';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import { GoogleGenAI } from '@google/genai';
@@ -158,50 +161,66 @@ const POSTER_THEMES = ['jeju', 'melodrama', 'palace', 'youth', 'thriller', 'noir
 // In-memory translation cache (dramaId -> French synopsis) to avoid ever translating twice
 const translationCache = new Map<string, string>();
 
-// In-memory IMDb ratings dataset cache (refreshed once every 24h, zero API key / zero quota)
-let imdbRatingsCache: {
-  loadedAt: number;
-  ratings: Map<string, string>;
-} | null = null;
+// Tiny per-tconst IMDb rating cache (24h TTL) — avoids holding 1.74M rows in RAM (>512 MB OOM on free hosts)
+const imdbRatingsCache = new Map<string, { rating: string; cachedAt: number }>();
 const imdbIdLookupCache = new Map<string, string>(); // `${title}|${year}` -> tconst or ''
+const IMDB_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-async function loadImdbRatingsMap(): Promise<Map<string, string>> {
-  if (imdbRatingsCache && Date.now() - imdbRatingsCache.loadedAt < 24 * 60 * 60 * 1000) {
-    return imdbRatingsCache.ratings;
-  }
+async function streamImdbRatingsForIds(targetIds: Set<string>): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  if (targetIds.size === 0) return found;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
     const resp = await fetch('https://datasets.imdbws.com/title.ratings.tsv.gz', {
       signal: controller.signal,
       headers: { 'User-Agent': 'DramatequeApp/1.0' },
     });
-    clearTimeout(timer);
-    if (!resp.ok) {
-      return imdbRatingsCache?.ratings ?? new Map();
+    if (!resp.ok || !resp.body) {
+      return found;
     }
-    const buf = Buffer.from(await resp.arrayBuffer());
-    const tsv = zlib.gunzipSync(buf).toString('utf8');
-    const ratings = new Map<string, string>();
-    const lines = tsv.split('\n');
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i];
-      if (!line) continue;
+
+    const nodeStream = Readable.fromWeb(resp.body as unknown as WebReadableStream<Uint8Array>);
+    const gunzip = zlib.createGunzip();
+    nodeStream.on('error', () => gunzip.destroy());
+    const rl = readline.createInterface({
+      input: nodeStream.pipe(gunzip),
+      crlfDelay: Infinity,
+    });
+
+    let remaining = targetIds.size;
+    let isHeader = true;
+    for await (const line of rl) {
+      if (isHeader) {
+        isHeader = false;
+        continue;
+      }
       const tab1 = line.indexOf('\t');
       if (tab1 === -1) continue;
+      const tconst = line.slice(0, tab1);
+      if (!targetIds.has(tconst)) continue;
       const tab2 = line.indexOf('\t', tab1 + 1);
       if (tab2 === -1) continue;
-      const tconst = line.slice(0, tab1);
       const avg = line.slice(tab1 + 1, tab2);
-      if (tconst && avg) {
-        ratings.set(tconst, `${avg}/10`);
+      if (avg) {
+        found.set(tconst, `${avg}/10`);
+      }
+      remaining -= 1;
+      if (remaining <= 0) {
+        break;
       }
     }
-    imdbRatingsCache = { loadedAt: Date.now(), ratings };
-    return ratings;
+
+    rl.close();
+    gunzip.destroy();
+    nodeStream.destroy();
+    return found;
   } catch (err) {
     console.error('[Dramateque IMDb Ratings Error]', err instanceof Error ? err.message : err);
-    return imdbRatingsCache?.ratings ?? new Map();
+    return found;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -245,8 +264,10 @@ async function applyImdbRatings(
   entries: Array<{ drama: MappedDrama; imdbExternalId?: string | null }>,
 ): Promise<void> {
   if (entries.length === 0) return;
-  const ratingsMap = await loadImdbRatingsMap();
-  if (ratingsMap.size === 0) return;
+
+  const now = Date.now();
+  const resolved: Array<{ drama: MappedDrama; tconst: string }> = [];
+  const missingIds = new Set<string>();
 
   await runWithConcurrency(entries, 8, async ({ drama, imdbExternalId }) => {
     let tconst = imdbExternalId?.trim() || '';
@@ -254,11 +275,27 @@ async function applyImdbRatings(
       tconst = await resolveImdbIdByTitle(drama.title, drama.year);
     }
     if (!tconst) return;
-    const imdbRating = ratingsMap.get(tconst);
-    if (imdbRating) {
-      drama.communityRating = imdbRating;
+    resolved.push({ drama, tconst });
+    const cached = imdbRatingsCache.get(tconst);
+    if (cached && now - cached.cachedAt < IMDB_CACHE_TTL_MS) {
+      if (cached.rating) drama.communityRating = cached.rating;
+    } else {
+      missingIds.add(tconst);
     }
   });
+
+  if (missingIds.size === 0) return;
+
+  const fetched = await streamImdbRatingsForIds(missingIds);
+  for (const id of missingIds) {
+    imdbRatingsCache.set(id, { rating: fetched.get(id) ?? '', cachedAt: now });
+  }
+  for (const { drama, tconst } of resolved) {
+    const rating = fetched.get(tconst);
+    if (rating) {
+      drama.communityRating = rating;
+    }
+  }
 }
 
 // In-memory daily catalog cache (invalidated when date changes or forced)
