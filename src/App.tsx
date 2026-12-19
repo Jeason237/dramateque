@@ -67,15 +67,16 @@ function DramatequeApp() {
 
   const remainingHours = hoursUntilNextDailySync(store.lastSyncAt);
 
-  // Always resolve selected drama from live catalog or live inline search results
+  // Resolve selected drama from active 3-month catalog, personal library, or live inline search
   const selectedDrama = useMemo(() => {
     if (!selectedDramaId) return null;
     return (
       store.catalog.find((d) => d.dramaId === selectedDramaId) ||
+      store.libraryDramas.find((d) => d.dramaId === selectedDramaId) ||
       liveResults.find((d) => d.dramaId === selectedDramaId) ||
       null
     );
-  }, [liveResults, selectedDramaId, store.catalog]);
+  }, [liveResults, selectedDramaId, store.catalog, store.libraryDramas]);
 
   // Count dramas belonging to each of the 3 months (Passé / Présent / Futur)
   const monthCounts = useMemo(() => {
@@ -154,19 +155,21 @@ function DramatequeApp() {
     };
   }, [localFilterText, store.searchCatalogLive]);
 
+  // Personal library tabs (Favoris / Déjà vus / Notes) keep past months' saved dramas forever
+  // without ever exposing them inside Découvrir
   const favoriteDramas = useMemo(
-    () => store.catalog.filter((d) => store.progressMap[d.dramaId]?.isFavorite),
-    [store.catalog, store.progressMap],
+    () => store.libraryDramas.filter((d) => store.progressMap[d.dramaId]?.isFavorite),
+    [store.libraryDramas, store.progressMap],
   );
 
   const notesCount = useMemo(
     () =>
-      store.catalog.filter((d) => Boolean(store.progressMap[d.dramaId]?.personalNote?.trim())).length,
-    [store.catalog, store.progressMap],
+      store.libraryDramas.filter((d) => Boolean(store.progressMap[d.dramaId]?.personalNote?.trim())).length,
+    [store.libraryDramas, store.progressMap],
   );
 
   const watchedDramas = useMemo(() => {
-    return store.catalog.filter((d) => {
+    return store.libraryDramas.filter((d) => {
       const p = store.progressMap[d.dramaId];
       if (!p) return false;
       if (watchedSubFilter === 'completed') {
@@ -179,13 +182,7 @@ function DramatequeApp() {
       if (watchedSubFilter === 'rewatched') return p.rewatchCount > 0;
       return true;
     });
-  }, [store.catalog, store.progressMap, watchedSubFilter]);
-
-  const ensureInCatalog = (drama: KdramaItem) => {
-    if (!store.catalog.some((d) => d.dramaId === drama.dramaId)) {
-      void store.addCatalogDramas([drama]);
-    }
-  };
+  }, [store.libraryDramas, store.progressMap, watchedSubFilter]);
 
   // Automatically save the pending action to Firestore as soon as the user finishes signing in
   useEffect(() => {
@@ -194,7 +191,6 @@ function DramatequeApp() {
     const action = pendingSave;
     setPendingSave(null);
     setAllowLocalSession(false);
-    ensureInCatalog(action.drama);
     void store.saveProgress(action.drama, action.patch);
   }, [pendingSave, store.user]);
 
@@ -220,7 +216,6 @@ function DramatequeApp() {
 
   const commitSaveOrPrompt = (drama: KdramaItem, patch: Parameters<typeof store.saveProgress>[1]) => {
     if (store.user || allowLocalSession) {
-      ensureInCatalog(drama);
       void store.saveProgress(drama, patch);
       return;
     }
@@ -250,7 +245,9 @@ function DramatequeApp() {
   };
 
   const handleSelectById = (dramaId: string) => {
-    const found = store.catalog.find((d) => d.dramaId === dramaId);
+    const found =
+      store.catalog.find((d) => d.dramaId === dramaId) ||
+      store.libraryDramas.find((d) => d.dramaId === dramaId);
     if (found) {
       setSelectedDramaId(found.dramaId);
     }
@@ -261,18 +258,22 @@ function DramatequeApp() {
       setActiveTab('discover');
       return;
     }
-    const byId = store.catalog.find((d) => d.dramaId === alert.dramaId);
+    const byId =
+      store.catalog.find((d) => d.dramaId === alert.dramaId) ||
+      store.libraryDramas.find((d) => d.dramaId === alert.dramaId);
     if (byId) {
       setSelectedDramaId(byId.dramaId);
       return;
     }
     const normalizedTitle = normalizeSearchText(alert.dramaTitle);
-    const byTitle = store.catalog.find((d) => normalizeSearchText(d.title) === normalizedTitle);
+    const byTitle =
+      store.catalog.find((d) => normalizeSearchText(d.title) === normalizedTitle) ||
+      store.libraryDramas.find((d) => normalizeSearchText(d.title) === normalizedTitle);
     if (byTitle) {
       setSelectedDramaId(byTitle.dramaId);
       return;
     }
-    // If series left the 3-month window, navigate to Discover and prefill the unified inline search bar
+    // If truly not found in active catalog or personal library, navigate to Discover inline search
     setActiveTab('discover');
     setMonthFilter('all');
     setStatusFilter('all');
@@ -931,7 +932,6 @@ function DramatequeApp() {
           setPendingSave(null);
           setAllowLocalSession(true);
           if (action) {
-            ensureInCatalog(action.drama);
             void store.saveProgress(action.drama, action.patch);
           }
         }}

@@ -52,6 +52,7 @@ import {
 
 const STORAGE_KEYS = {
   catalog: 'dramateque_catalog_v6_disjoint3m',
+  library: 'dramateque_library_v1',
   months: 'dramateque_months_v6_disjoint3m',
   progress: 'dramateque_progress_v1',
   alerts: 'dramateque_alerts_v1',
@@ -79,6 +80,74 @@ function writeStorage(key: string, value: unknown) {
   }
 }
 
+function buildFallbackLibraryItem(progress: UserDramaProgress): KdramaItem {
+  const totalEpisodes = Math.max(1, progress.totalEpisodes || progress.episodesWatched || 16);
+  const releasedEpisodes =
+    progress.status === WatchStatus.COMPLETED || progress.airStatus === AirStatus.ENDED
+      ? totalEpisodes
+      : Math.max(0, Math.min(totalEpisodes, progress.episodesWatched || 0));
+  const yearMatch = progress.completedAt?.slice(0, 4) || progress.nextEpisodeDate?.slice(0, 4);
+  const year = yearMatch && /^\d{4}$/.test(yearMatch) ? Number(yearMatch) : new Date().getFullYear();
+
+  return {
+    dramaId: progress.dramaId,
+    title: progress.title || 'K-Drama',
+    originalTitle: progress.originalTitle || '',
+    year,
+    airStatus: progress.airStatus || AirStatus.ENDED,
+    totalEpisodes,
+    releasedEpisodes,
+    episodeDuration: '60 min',
+    airDay: progress.airStatus === AirStatus.ENDED ? 'Terminé' : 'À confirmer',
+    nextEpisodeDate: progress.nextEpisodeDate || '',
+    platform: 'Streaming',
+    network: 'Corée',
+    genres: ['Drame'],
+    cast: [],
+    synopsis: 'Série conservée dans votre bibliothèque personnelle.',
+    synopsisLang: 'fr',
+    communityRating: '',
+    sourceUrl: '',
+    sourceTitle: '',
+    posterTheme: 'slate',
+    fetchedAt: progress.completedAt || new Date().toISOString(),
+  };
+}
+
+function mergeLibraryDrama(existing: KdramaItem | undefined, incoming: KdramaItem): KdramaItem {
+  if (!existing) return incoming;
+  return {
+    ...existing,
+    ...incoming,
+    showId: incoming.showId ?? existing.showId,
+    imageUrl: incoming.imageUrl || existing.imageUrl,
+    castDetails:
+      Array.isArray(incoming.castDetails) && incoming.castDetails.length > 0
+        ? incoming.castDetails
+        : existing.castDetails,
+    episodeAirdates:
+      Array.isArray(incoming.episodeAirdates) && incoming.episodeAirdates.length > 0
+        ? incoming.episodeAirdates
+        : existing.episodeAirdates,
+    alternateTitles:
+      Array.isArray(incoming.alternateTitles) && incoming.alternateTitles.length > 0
+        ? incoming.alternateTitles
+        : existing.alternateTitles,
+    cast: incoming.cast.length > 0 ? incoming.cast : existing.cast,
+    genres: incoming.genres.length > 0 ? incoming.genres : existing.genres,
+    releasedEpisodes: Math.max(incoming.releasedEpisodes, existing.releasedEpisodes),
+    synopsis:
+      incoming.synopsisLang === 'fr' && incoming.synopsis
+        ? incoming.synopsis
+        : existing.synopsisLang === 'fr' && existing.synopsis
+          ? existing.synopsis
+          : incoming.synopsis || existing.synopsis,
+    synopsisLang:
+      incoming.synopsisLang === 'fr' || existing.synopsisLang === 'fr' ? 'fr' : incoming.synopsisLang,
+    communityRating: incoming.communityRating || existing.communityRating,
+  };
+}
+
 export function useDramatequeStore() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -90,6 +159,9 @@ export function useDramatequeStore() {
   );
   const [catalog, setCatalog] = useState<KdramaItem[]>(() =>
     readStorage<KdramaItem[]>(STORAGE_KEYS.catalog, []),
+  );
+  const [libraryMap, setLibraryMap] = useState<Record<string, KdramaItem>>(() =>
+    readStorage<Record<string, KdramaItem>>(STORAGE_KEYS.library, {}),
   );
   const [progressMap, setProgressMap] = useState<Record<string, UserDramaProgress>>(() =>
     readStorage<Record<string, UserDramaProgress>>(STORAGE_KEYS.progress, {}),
@@ -115,6 +187,7 @@ export function useDramatequeStore() {
 
   const toastTimerRef = useRef<number | null>(null);
   const autoSyncAttemptedRef = useRef(false);
+  const archivedToCloudRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -164,6 +237,10 @@ export function useDramatequeStore() {
   useEffect(() => {
     writeStorage(STORAGE_KEYS.catalog, catalog);
   }, [catalog]);
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.library, libraryMap);
+  }, [libraryMap]);
 
   useEffect(() => {
     writeStorage(STORAGE_KEYS.months, months);
@@ -295,11 +372,115 @@ export function useDramatequeStore() {
       (err) => handleFirestoreError(err, OperationType.LIST, alertsPath),
     );
 
+    const catalogPath = `users/${uid}/catalog`;
+    const qCatalog = query(collection(db, catalogPath), where('ownerId', '==', uid), limit(200));
+    const unsubCatalog = onSnapshot(
+      qCatalog,
+      (snapshot) => {
+        if (snapshot.empty) return;
+        setLibraryMap((prev) => {
+          const next = { ...prev };
+          snapshot.forEach((docSnap) => {
+            const d = docSnap.data();
+            const dramaId = String(d.dramaId || docSnap.id);
+            const fromCloud: KdramaItem = {
+              dramaId,
+              title: String(d.title || 'K-Drama'),
+              originalTitle: String(d.originalTitle || ''),
+              year: Number(d.year) || new Date().getFullYear(),
+              airStatus: (d.airStatus as AirStatus) || AirStatus.ENDED,
+              totalEpisodes: Number(d.totalEpisodes) || 16,
+              releasedEpisodes: Number(d.releasedEpisodes) || 0,
+              episodeDuration: String(d.episodeDuration || '60 min'),
+              airDay: String(d.airDay || 'À confirmer'),
+              nextEpisodeDate: String(d.nextEpisodeDate || ''),
+              platform: String(d.platform || 'Streaming'),
+              network: String(d.network || 'Corée'),
+              genres: Array.isArray(d.genres) ? d.genres.map(String) : ['Drame'],
+              cast: Array.isArray(d.cast) ? d.cast.map(String) : [],
+              synopsis: String(d.synopsis || ''),
+              communityRating: String(d.communityRating || ''),
+              sourceUrl: String(d.sourceUrl || ''),
+              sourceTitle: String(d.sourceTitle || ''),
+              posterTheme: (d.posterTheme as KdramaItem['posterTheme']) || 'slate',
+              fetchedAt: String(d.fetchedAt || ''),
+            };
+            // Keep richer local fields (imageUrl, castDetails, showId, episodeAirdates) when present
+            next[dramaId] = mergeLibraryDrama(fromCloud, prev[dramaId] ? prev[dramaId] : fromCloud);
+          });
+          return next;
+        });
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, catalogPath),
+    );
+
     return () => {
       unsubDramas();
       unsubAlerts();
+      unsubCatalog();
     };
   }, [authReady, uid]);
+
+  // Self-heal: automatically archive any drama from the current 3-month catalog that the user has tracked
+  // so it stays forever in Favoris / Déjà vus even after the month rolls over (without altering Découvrir)
+  useEffect(() => {
+    const trackedInCatalog = catalog.filter((d) => Boolean(progressMap[d.dramaId]));
+    if (trackedInCatalog.length === 0) return;
+
+    setLibraryMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const item of trackedInCatalog) {
+        const existing = prev[item.dramaId];
+        if (!existing || existing.fetchedAt !== item.fetchedAt || (!existing.castDetails && item.castDetails)) {
+          next[item.dramaId] = mergeLibraryDrama(existing, item);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    if (uid) {
+      for (const item of trackedInCatalog) {
+        const archiveKey = `${uid}:${item.dramaId}`;
+        if (archivedToCloudRef.current.has(archiveKey)) continue;
+        archivedToCloudRef.current.add(archiveKey);
+        const payload = buildFirestoreCatalogPayload(uid, item);
+        void setDoc(doc(db, 'users', uid, 'catalog', payload.dramaId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {
+          archivedToCloudRef.current.delete(archiveKey);
+        });
+      }
+    }
+  }, [catalog, progressMap, uid]);
+
+  // Persist a drama into the personal library (never mutates the 3-month Découvrir catalog)
+  const saveToLibrary = useCallback(
+    async (drama: KdramaItem) => {
+      setLibraryMap((prev) => ({
+        ...prev,
+        [drama.dramaId]: mergeLibraryDrama(prev[drama.dramaId], drama),
+      }));
+
+      if (uid) {
+        const payload = buildFirestoreCatalogPayload(uid, drama);
+        const path = `users/${uid}/catalog/${payload.dramaId}`;
+        archivedToCloudRef.current.add(`${uid}:${drama.dramaId}`);
+        try {
+          await setDoc(doc(db, 'users', uid, 'catalog', payload.dramaId), {
+            ...payload,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          archivedToCloudRef.current.delete(`${uid}:${drama.dramaId}`);
+          handleFirestoreError(err, OperationType.WRITE, path);
+        }
+      }
+    },
+    [uid],
+  );
 
   // Persist a single alert
   const pushAlert = useCallback(
@@ -381,6 +562,8 @@ export function useDramatequeStore() {
       };
 
       setProgressMap((prev) => ({ ...prev, [drama.dramaId]: merged }));
+      // Archive into personal library (Favoris / Déjà vus) without ever leaking into Découvrir
+      void saveToLibrary(drama);
 
       // Emit helpful milestone / toast messages
       if (merged.status === WatchStatus.COMPLETED && existing?.status !== WatchStatus.COMPLETED) {
@@ -427,37 +610,19 @@ export function useDramatequeStore() {
         }
       }
     },
-    [progressMap, pushAlert, showToast, uid],
+    [progressMap, pushAlert, saveToLibrary, showToast, uid],
   );
 
-  // Add searched dramas cleanly into current list
+  // Add dramas directly to the personal library without polluting the 3-month Découvrir window
   const addCatalogDramas = useCallback(
     async (items: KdramaItem[]) => {
       if (!items.length) return;
-      setCatalog((prev) => {
-        const byId = new Map(prev.map((d) => [d.dramaId, d]));
-        for (const item of items) {
-          byId.set(item.dramaId, item);
-        }
-        return Array.from(byId.values());
-      });
-      showToast(`${items.length} K-Drama${items.length > 1 ? 's' : ''} ajouté${items.length > 1 ? 's' : ''}`);
-      if (uid) {
-        for (const item of items) {
-          const payload = buildFirestoreCatalogPayload(uid, item);
-          const path = `users/${uid}/catalog/${payload.dramaId}`;
-          try {
-            await setDoc(doc(db, 'users', uid, 'catalog', payload.dramaId), {
-              ...payload,
-              updatedAt: serverTimestamp(),
-            });
-          } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, path);
-          }
-        }
+      for (const item of items) {
+        await saveToLibrary(item);
       }
+      showToast(`${items.length} K-Drama${items.length > 1 ? 's' : ''} ajouté${items.length > 1 ? 's' : ''}`);
     },
-    [showToast, uid],
+    [saveToLibrary, showToast],
   );
 
   // Live inline search helper (called automatically by the single search bar, no separate button/modal)
@@ -501,6 +666,18 @@ export function useDramatequeStore() {
                 ? { ...d, synopsis: translated, synopsisLang: 'fr' }
                 : d,
             ),
+          );
+          setLibraryMap((prev) =>
+            prev[drama.dramaId]
+              ? {
+                  ...prev,
+                  [drama.dramaId]: {
+                    ...prev[drama.dramaId],
+                    synopsis: translated,
+                    synopsisLang: 'fr',
+                  },
+                }
+              : prev,
           );
           showToast('Synopsis traduit en français');
         } else if (data?.warning) {
@@ -609,6 +786,18 @@ export function useDramatequeStore() {
 
         // Replace main discovery list strictly with the 3-month window catalog (Passé / Présent / Futur)
         setCatalog(fetchedDramas);
+        // Keep tracked dramas inside the personal library fresh without removing older months' series
+        setLibraryMap((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const incoming of fetchedDramas) {
+            if (prev[incoming.dramaId] || progressMap[incoming.dramaId]) {
+              next[incoming.dramaId] = mergeLibraryDrama(prev[incoming.dramaId], incoming);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
         setMonths(fetchedMonths);
         setSyncSources(fetchedSources);
         setLastSyncAt(syncedAt);
@@ -755,6 +944,30 @@ export function useDramatequeStore() {
     }
   }, [showToast]);
 
+  // Unified personal library list for Favoris / Déjà vus / Alertes (never leaks into Découvrir)
+  const libraryDramas = useMemo(() => {
+    const byId = new Map<string, KdramaItem>();
+
+    // Start with archived personal library items
+    for (const [id, item] of Object.entries(libraryMap)) {
+      byId.set(id, item);
+    }
+
+    // Overlay fresher metadata from the active 3-month catalog
+    for (const item of catalog) {
+      byId.set(item.dramaId, mergeLibraryDrama(byId.get(item.dramaId), item));
+    }
+
+    // Guarantee even legacy tracked entries with no cached metadata remain visible
+    for (const [id, progress] of Object.entries(progressMap)) {
+      if (!byId.has(id)) {
+        byId.set(id, buildFallbackLibraryItem(progress));
+      }
+    }
+
+    return Array.from(byId.values());
+  }, [catalog, libraryMap, progressMap]);
+
   const stats = useMemo(() => {
     const values = Object.values(progressMap);
     return {
@@ -771,6 +984,8 @@ export function useDramatequeStore() {
     user,
     authBusy,
     catalog,
+    libraryMap,
+    libraryDramas,
     months,
     progressMap,
     alerts,
