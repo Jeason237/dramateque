@@ -149,7 +149,7 @@ export function useDramatequeStore() {
         if (!active) return;
         const code = getAuthErrorCode(err);
         if (code && code !== 'auth/no-auth-event') {
-          console.error('[Dramateque Redirect Auth Error]', code, err);
+          console.error('[DramaListe Redirect Auth Error]', code, err);
           setAuthError(getFriendlyAuthError(err));
         }
       });
@@ -199,7 +199,7 @@ export function useDramatequeStore() {
         if (!snap.exists()) {
           await setDoc(profileRef, {
             userId: uid,
-            displayName: (user!.displayName || 'Membre Dramateque').slice(0, 100),
+            displayName: (user!.displayName || 'Membre DramaListe').slice(0, 100),
             email: (user!.email || '').slice(0, 160),
             browserNotificationsEnabled: getBrowserNotificationPermission() === 'granted',
             syncIntervalDays: SYNC_INTERVAL_DAYS,
@@ -217,7 +217,7 @@ export function useDramatequeStore() {
         if (!cancelled) {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes('client is offline') || msg.includes('unavailable')) {
-            console.warn('[Dramateque Profile Offline]', msg);
+            console.warn('[DramaListe Profile Offline]', msg);
           } else {
             handleFirestoreError(err, OperationType.GET, profilePath);
           }
@@ -621,7 +621,7 @@ export function useDramatequeStore() {
         void pushAlert({
           alertId: sanitizeId(`sync-${syncedAt.slice(0, 10)}`, 'alert'),
           dramaId: 'catalog-sync',
-          dramaTitle: 'Dramateque',
+          dramaTitle: 'DramaListe',
           type: AlertType.AI_SYNC,
           title: syncSummaryTitle,
           message: syncSummaryMsg,
@@ -667,7 +667,7 @@ export function useDramatequeStore() {
     setNotificationPermission(perm);
     if (perm === 'granted') {
       sendBrowserNotification(
-        'Dramateque · Alertes activées',
+        'DramaListe · Alertes activées',
         'Vous recevrez une notification dès qu’un nouvel épisode de vos favoris sort.',
       );
       showToast('Notifications navigateur activées');
@@ -719,7 +719,7 @@ export function useDramatequeStore() {
       showToast('Connecté — synchronisation cloud active');
     } catch (err) {
       const code = getAuthErrorCode(err);
-      console.error('[Dramateque Auth Error]', code || err);
+      console.error('[DramaListe Auth Error]', code || err);
       setAuthError(getFriendlyAuthError(err));
     } finally {
       setAuthBusy(false);
@@ -739,7 +739,7 @@ export function useDramatequeStore() {
       await signInWithGoogleRedirect();
     } catch (err) {
       const code = getAuthErrorCode(err);
-      console.error('[Dramateque Redirect Start Error]', code || err);
+      console.error('[DramaListe Redirect Start Error]', code || err);
       setAuthError(getFriendlyAuthError(err));
       setAuthBusy(false);
     }

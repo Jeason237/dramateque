@@ -25,11 +25,29 @@ export function sendBrowserNotification(title: string, body: string): boolean {
   if (Notification.permission !== 'granted') {
     return false;
   }
+
+  const options: NotificationOptions = {
+    body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: `dramaliste-${Date.now()}`,
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.ready
+      .then((registration) => registration.showNotification(title, options))
+      .catch(() => {
+        try {
+          new Notification(title, options);
+        } catch {
+          // ignore unsupported direct Notification constructor
+        }
+      });
+    return true;
+  }
+
   try {
-    new Notification(title, {
-      body,
-      tag: `dramateque-${Date.now()}`,
-    });
+    new Notification(title, options);
     return true;
   } catch {
     return false;

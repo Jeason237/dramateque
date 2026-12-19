@@ -175,7 +175,7 @@ async function streamImdbRatingsForIds(targetIds: Set<string>): Promise<Map<stri
   try {
     const resp = await fetch('https://datasets.imdbws.com/title.ratings.tsv.gz', {
       signal: controller.signal,
-      headers: { 'User-Agent': 'DramatequeApp/1.0' },
+      headers: { 'User-Agent': 'DramaListeApp/1.0' },
     });
     if (!resp.ok || !resp.body) {
       return found;
@@ -217,7 +217,7 @@ async function streamImdbRatingsForIds(targetIds: Set<string>): Promise<Map<stri
     nodeStream.destroy();
     return found;
   } catch (err) {
-    console.error('[Dramateque IMDb Ratings Error]', err instanceof Error ? err.message : err);
+    console.error('[DramaListe IMDb Ratings Error]', err instanceof Error ? err.message : err);
     return found;
   } finally {
     clearTimeout(timer);
@@ -430,23 +430,37 @@ function inferPosterTheme(genres: string[], seedIndex = 0): string {
   return POSTER_THEMES[seedIndex % POSTER_THEMES.length] || 'slate';
 }
 
-async function fetchJson<T>(url: string, timeoutMs = 10000, attempt = 0): Promise<T> {
+async function fetchJson<T>(url: string, timeoutMs = 12000, attempt = 0): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(url, {
       signal: controller.signal,
-      headers: { Accept: 'application/json', 'User-Agent': 'DramatequeApp/1.0' },
+      headers: { Accept: 'application/json', 'User-Agent': 'DramaListeApp/1.0' },
     });
-    if (resp.status === 429 && attempt < 2) {
+    if ((resp.status === 429 || resp.status >= 500) && attempt < 4) {
       clearTimeout(timer);
-      await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+      const retryAfterSec = Number(resp.headers.get('retry-after'));
+      const baseDelay =
+        Number.isFinite(retryAfterSec) && retryAfterSec > 0
+          ? Math.min(retryAfterSec * 1000, 4000)
+          : 600 * (attempt + 1) + Math.floor(Math.random() * 250);
+      await new Promise((r) => setTimeout(r, baseDelay));
       return fetchJson<T>(url, timeoutMs, attempt + 1);
     }
     if (!resp.ok) {
       throw new Error(`TVMaze HTTP ${resp.status}`);
     }
     return (await resp.json()) as T;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const isNonRetryable4xx = /TVMaze HTTP 4(?!29)\d\d/.test(msg);
+    if (!isNonRetryable4xx && attempt < 2) {
+      clearTimeout(timer);
+      await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      return fetchJson<T>(url, timeoutMs, attempt + 1);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -731,7 +745,7 @@ ${JSON.stringify(chunk)}`;
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error('[Dramateque Gemini Translation Error]', msg);
+      console.error('[DramaListe Gemini Translation Error]', msg);
       if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
         warning =
           'Traduction française temporairement limitée par le quota gratuit Gemini — les fiches restent affichées en anglais.';
@@ -800,9 +814,10 @@ async function createServer() {
 
       // Source 1: Global TVMaze full schedule feed (fast ~500ms, catches newly listed/upcoming Korean dramas)
       // Source 2: Every single day in the 3-month window across KR TV, global web, and KR web streaming
+      // Gentler concurrency (4 dates -> max ~12 requests in flight) avoids silent TVMaze 429 drops
       const [fullFeedResult, scheduleTasks] = await Promise.all([
         fetchJson<TvMazeScheduleEntry[]>(`${TVMAZE_BASE}/schedule/full`, 15000).catch(() => []),
-        runWithConcurrency(allDates, 10, async (dateStr) => {
+        runWithConcurrency(allDates, 4, async (dateStr) => {
           const [tvList, webGlobalList, webKrList] = await Promise.all([
             fetchJson<TvMazeScheduleEntry[]>(`${TVMAZE_BASE}/schedule?country=KR&date=${dateStr}`).catch(() => []),
             fetchJson<TvMazeScheduleEntry[]>(`${TVMAZE_BASE}/schedule/web?date=${dateStr}`).catch(() => []),
@@ -837,9 +852,9 @@ async function createServer() {
         }
       }
 
-      // Enrich all discovered Korean dramas across the 3-month window (generous cap of 120)
+      // Enrich all discovered Korean dramas across the 3-month window (gentler concurrency = fewer dropped titles)
       const idsToFetch = Array.from(candidateMap.keys()).slice(0, 120);
-      const enrichedResults = await runWithConcurrency(idsToFetch, 8, async (id, idx) => {
+      const enrichedResults = await runWithConcurrency(idsToFetch, 4, async (id, idx) => {
         const detail = await fetchJson<TvMazeShow>(
           `${TVMAZE_BASE}/shows/${id}?embed[]=episodes&embed[]=cast&embed[]=nextepisode&embed[]=akas`,
         );
@@ -863,6 +878,20 @@ async function createServer() {
       await applyImdbRatings(dramaEntries);
 
       const dramas = dramaEntries.map((e) => e.drama);
+
+      // Preserve previously confirmed dramas inside the active 3-month window if a transient TVMaze request missed them
+      if (dailyCatalogCache?.payload?.dramas?.length) {
+        for (const prevDrama of dailyCatalogCache.payload.dramas) {
+          if (
+            prevDrama.premiereMonth &&
+            allowedMonths.has(prevDrama.premiereMonth) &&
+            !seenDramaIds.has(prevDrama.dramaId)
+          ) {
+            seenDramaIds.add(prevDrama.dramaId);
+            dramas.push(prevDrama);
+          }
+        }
+      }
 
       // Sort: Ongoing first, then Upcoming, then recently Ended within the 3 months
       dramas.sort((a, b) => {
@@ -907,7 +936,7 @@ async function createServer() {
       res.json(payload);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur lors de la synchronisation quotidienne.';
-      console.error('[Dramateque 3-Month Sync Error]', msg);
+      console.error('[DramaListe 3-Month Sync Error]', msg);
       res.status(502).json({ error: msg });
     }
   });
@@ -963,7 +992,7 @@ async function createServer() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erreur lors de la recherche gratuite.';
-      console.error('[Dramateque Search Error]', msg);
+      console.error('[DramaListe Search Error]', msg);
       res.status(502).json({ error: msg });
     }
   });
@@ -1049,7 +1078,7 @@ async function createServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Dramateque server running on http://localhost:${PORT} (TVMaze 3-month + Gemini Flash-Lite translator)`);
+    console.log(`DramaListe server running on http://localhost:${PORT} (TVMaze 3-month + Gemini Flash-Lite translator)`);
   });
 }
 

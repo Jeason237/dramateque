@@ -19,7 +19,7 @@ export function PWAInstallButton() {
         type="button"
         onClick={() => void install()}
         className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.1] text-xs font-medium text-[#F4F4F6] transition-colors whitespace-nowrap shrink-0"
-        title="Installer Dramateque sur cet appareil"
+        title="Installer DramaListe sur cet appareil"
       >
         <Download className="w-3.5 h-3.5 text-[#E04F5F]" />
         <span>Installer</span>
@@ -46,7 +46,7 @@ export function PWAInstallButton() {
                 className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-4"
                 role="dialog"
                 aria-modal="true"
-                aria-label="Installer Dramateque sur iPhone ou iPad"
+                aria-label="Installer DramaListe sur iPhone ou iPad"
                 onClick={() => setShowIOSGuide(false)}
               >
                 <div

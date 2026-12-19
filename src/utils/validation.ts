@@ -79,7 +79,7 @@ export function buildFirestoreAlertPayload(ownerId: string, alert: EpisodeAlert)
     ownerId,
     alertId: sanitizeId(alert.alertId, 'alert'),
     dramaId: sanitizeId(alert.dramaId, 'drama'),
-    dramaTitle: clipStr(alert.dramaTitle, 160, 'Dramateque'),
+    dramaTitle: clipStr(alert.dramaTitle, 160, 'DramaListe'),
     type,
     title: clipStr(alert.title, 140, 'Alerte'),
     message: clipStr(alert.message, 400, ''),

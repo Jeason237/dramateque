@@ -242,7 +242,7 @@ export const INITIAL_ALERTS: EpisodeAlert[] = [
   {
     alertId: 'welcome-daily-sync',
     dramaId: 'catalog-sync',
-    dramaTitle: 'Dramateque',
+    dramaTitle: 'DramaListe',
     type: AlertType.AI_SYNC,
     title: 'Actualisation quotidienne prête (3 mois)',
     message: 'Touchez cette alerte pour accéder au catalogue sur les 3 derniers et prochains mois.',

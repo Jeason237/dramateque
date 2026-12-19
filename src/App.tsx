@@ -17,6 +17,7 @@ import { DramaDetailSheet } from './components/DramaDetailSheet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SignOutConfirmModal } from './components/SignOutConfirmModal';
 import { GENRE_FILTERS, HERO_BANNER_IMAGE } from './data/seedCatalog';
 import { useDramatequeStore } from './hooks/useDramatequeStore';
 import { AirStatus, AlertType, WatchStatus, type ActiveTab, type EpisodeAlert, type KdramaItem } from './types/kdrama';
@@ -54,6 +55,7 @@ function DramatequeApp() {
 
   const [liveResults, setLiveResults] = useState<KdramaItem[]>([]);
   const [isLiveSearching, setIsLiveSearching] = useState(false);
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
   const remainingHours = hoursUntilNextDailySync(store.lastSyncAt);
 
@@ -245,7 +247,7 @@ function DramatequeApp() {
           onClick={() => setActiveTab('discover')}
           className="font-display text-lg lg:text-xl font-bold tracking-tight text-[#F4F4F6] whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E04F5F] rounded-lg"
         >
-          Dramateque
+          DramaListe
         </button>
 
         <nav className="hidden lg:flex items-center gap-7 text-sm font-medium text-[#9CA3B4]" aria-label="Navigation principale">
@@ -279,7 +281,7 @@ function DramatequeApp() {
           {store.user ? (
             <button
               type="button"
-              onClick={store.handleSignOut}
+              onClick={() => setShowSignOutConfirm(true)}
               disabled={store.authBusy}
               className="inline-flex items-center gap-2 min-h-[40px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-[#F4F4F6] transition-colors whitespace-nowrap shrink-0"
               title={`Connecté : ${store.user.email || store.user.displayName}`}
@@ -852,6 +854,17 @@ function DramatequeApp() {
       ) : null}
 
       <OfflineIndicator />
+
+      <SignOutConfirmModal
+        open={showSignOutConfirm}
+        userEmail={store.user?.email || store.user?.displayName}
+        busy={store.authBusy}
+        onCancel={() => setShowSignOutConfirm(false)}
+        onConfirm={async () => {
+          await store.handleSignOut();
+          setShowSignOutConfirm(false);
+        }}
+      />
     </div>
   );
 }

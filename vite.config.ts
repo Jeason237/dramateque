@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Dramateque — Guide K-Drama',
-          short_name: 'Dramateque',
+          name: 'DramaListe — Guide K-Drama',
+          short_name: 'DramaListe',
           description: 'Suivez vos K-Dramas sur 3 mois, épisodes sortis, favoris, notes personnelles et alertes de sorties.',
           lang: 'fr',
           theme_color: '#0E1015',
@@ -47,6 +47,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,jpg}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/__\//],
           runtimeCaching: [

@@ -302,7 +302,7 @@ service cloud.firestore {
           && (
             incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
             || incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'message', 'episodeNumber', 'isRead', 'createdDate', 'updatedAt'
+              'dramaTitle', 'title', 'message', 'episodeNumber', 'isRead', 'createdDate', 'updatedAt'
             ])
           );
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
