@@ -1,0 +1,6 @@
+{
+  "name": "Dramateque",
+  "description": "Application web mobile-first pour découvrir, organiser et suivre vos K-Dramas grâce à la recherche IA actualisée toutes les 3 semaines, favoris, suivi déjà vu et alertes de nouveaux épisodes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

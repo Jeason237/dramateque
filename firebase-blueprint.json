@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil privé et préférences de synchronisation de l'utilisateur.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "browserNotificationsEnabled": { "type": "boolean" },
+        "syncIntervalDays": { "type": "number" },
+        "lastCatalogSyncAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "browserNotificationsEnabled",
+        "syncIntervalDays",
+        "lastCatalogSyncAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserDramaProgress": {
+      "title": "UserDramaProgress",
+      "description": "Statut de visionnage (favoris, en cours, déjà vu), épisodes vus et notes personnelles.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "dramaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "originalTitle": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["to_watch", "watching", "completed", "paused", "dropped"] },
+        "isFavorite": { "type": "boolean" },
+        "notifyNewEpisodes": { "type": "boolean" },
+        "episodesWatched": { "type": "number" },
+        "totalEpisodes": { "type": "number" },
+        "rating": { "type": "number" },
+        "rewatchCount": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "personalNote": { "type": "string", "maxLength": 1000 },
+        "moodTag": { "type": "string", "maxLength": 40 },
+        "airStatus": { "type": "string", "enum": ["ongoing", "upcoming", "ended"] },
+        "nextEpisodeDate": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "dramaId",
+        "title",
+        "originalTitle",
+        "status",
+        "isFavorite",
+        "notifyNewEpisodes",
+        "episodesWatched",
+        "totalEpisodes",
+        "rating",
+        "rewatchCount",
+        "completedAt",
+        "personalNote",
+        "moodTag",
+        "airStatus",
+        "nextEpisodeDate",
+        "updatedAt"
+      ]
+    },
+    "EpisodeAlert": {
+      "title": "EpisodeAlert",
+      "description": "Alertes de nouveaux épisodes, sorties à venir et actualisations IA.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "alertId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "dramaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "dramaTitle": { "type": "string", "maxLength": 160 },
+        "type": { "type": "string", "enum": ["new_episode", "upcoming_release", "ai_sync", "completed_milestone"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "episodeNumber": { "type": "number" },
+        "isRead": { "type": "boolean" },
+        "createdDate": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "alertId",
+        "dramaId",
+        "dramaTitle",
+        "type",
+        "title",
+        "message",
+        "episodeNumber",
+        "isRead",
+        "createdDate",
+        "updatedAt"
+      ]
+    },
+    "CatalogDrama": {
+      "title": "CatalogDrama",
+      "description": "Fiche K-Drama organisée et sauvegardée lors de la recherche IA toutes les 3 semaines.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "dramaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "originalTitle": { "type": "string", "maxLength": 160 },
+        "year": { "type": "number" },
+        "airStatus": { "type": "string", "enum": ["ongoing", "upcoming", "ended"] },
+        "totalEpisodes": { "type": "number" },
+        "releasedEpisodes": { "type": "number" },
+        "episodeDuration": { "type": "string", "maxLength": 30 },
+        "airDay": { "type": "string", "maxLength": 40 },
+        "nextEpisodeDate": { "type": "string", "maxLength": 40 },
+        "platform": { "type": "string", "maxLength": 60 },
+        "network": { "type": "string", "maxLength": 60 },
+        "genres": { "type": "array" },
+        "cast": { "type": "array" },
+        "synopsis": { "type": "string", "maxLength": 900 },
+        "communityRating": { "type": "string", "maxLength": 12 },
+        "sourceUrl": { "type": "string", "maxLength": 500 },
+        "sourceTitle": { "type": "string", "maxLength": 120 },
+        "posterTheme": { "type": "string", "maxLength": 40 },
+        "fetchedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "dramaId",
+        "title",
+        "originalTitle",
+        "year",
+        "airStatus",
+        "totalEpisodes",
+        "releasedEpisodes",
+        "episodeDuration",
+        "airDay",
+        "nextEpisodeDate",
+        "platform",
+        "network",
+        "genres",
+        "cast",
+        "synopsis",
+        "communityRating",
+        "sourceUrl",
+        "sourceTitle",
+        "posterTheme",
+        "fetchedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil privé et paramètres de synchronisation IA de l'utilisateur."
+    },
+    "/users/{userId}/dramas/{dramaId}": {
+      "schema": { "$ref": "#/entities/UserDramaProgress" },
+      "description": "Favoris, progression par épisode et options déjà vu pour chaque K-Drama."
+    },
+    "/users/{userId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/EpisodeAlert" },
+      "description": "Notifications de nouveaux épisodes et résumés de recherche IA."
+    },
+    "/users/{userId}/catalog/{dramaId}": {
+      "schema": { "$ref": "#/entities/CatalogDrama" },
+      "description": "Cache personnel des K-Dramas découverts via la recherche IA Gemini."
+    }
+  }
+}

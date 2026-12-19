@@ -1,0 +1,338 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'email',
+          'browserNotificationsEnabled',
+          'syncIntervalDays',
+          'lastCatalogSyncAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'email',
+          'browserNotificationsEnabled',
+          'syncIntervalDays',
+          'lastCatalogSyncAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 160
+        && data.browserNotificationsEnabled is bool
+        && data.syncIntervalDays is number && data.syncIntervalDays >= 1 && data.syncIntervalDays <= 60
+        && data.lastCatalogSyncAt is string && data.lastCatalogSyncAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserDramaProgress
+    function isValidUserDrama(data, userId, dramaId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dramaId',
+          'title',
+          'originalTitle',
+          'status',
+          'isFavorite',
+          'notifyNewEpisodes',
+          'episodesWatched',
+          'totalEpisodes',
+          'rating',
+          'rewatchCount',
+          'completedAt',
+          'personalNote',
+          'moodTag',
+          'airStatus',
+          'nextEpisodeDate',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dramaId',
+          'title',
+          'originalTitle',
+          'status',
+          'isFavorite',
+          'notifyNewEpisodes',
+          'episodesWatched',
+          'totalEpisodes',
+          'rating',
+          'rewatchCount',
+          'completedAt',
+          'personalNote',
+          'moodTag',
+          'airStatus',
+          'nextEpisodeDate',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.dramaId is string && data.dramaId == dramaId && isValidId(data.dramaId)
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.originalTitle is string && data.originalTitle.size() <= 160
+        && data.status in ['to_watch', 'watching', 'completed', 'paused', 'dropped']
+        && data.isFavorite is bool
+        && data.notifyNewEpisodes is bool
+        && data.episodesWatched is number && data.episodesWatched >= 0 && data.episodesWatched <= 300
+        && data.totalEpisodes is number && data.totalEpisodes >= 0 && data.totalEpisodes <= 300
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.rewatchCount is number && data.rewatchCount >= 0 && data.rewatchCount <= 99
+        && data.completedAt is string && data.completedAt.size() <= 40
+        && data.personalNote is string && data.personalNote.size() <= 1000
+        && data.moodTag is string && data.moodTag.size() <= 40
+        && data.airStatus in ['ongoing', 'upcoming', 'ended']
+        && data.nextEpisodeDate is string && data.nextEpisodeDate.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: EpisodeAlert
+    function isValidUserAlert(data, userId, alertId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'alertId',
+          'dramaId',
+          'dramaTitle',
+          'type',
+          'title',
+          'message',
+          'episodeNumber',
+          'isRead',
+          'createdDate',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'alertId',
+          'dramaId',
+          'dramaTitle',
+          'type',
+          'title',
+          'message',
+          'episodeNumber',
+          'isRead',
+          'createdDate',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.alertId is string && data.alertId == alertId && isValidId(data.alertId)
+        && data.dramaId is string && isValidId(data.dramaId)
+        && data.dramaTitle is string && data.dramaTitle.size() <= 160
+        && data.type in ['new_episode', 'upcoming_release', 'ai_sync', 'completed_milestone']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 140
+        && data.message is string && data.message.size() <= 400
+        && data.episodeNumber is number && data.episodeNumber >= 0 && data.episodeNumber <= 300
+        && data.isRead is bool
+        && data.createdDate is string && data.createdDate.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CatalogDrama
+    function isValidCatalogDrama(data, userId, dramaId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dramaId',
+          'title',
+          'originalTitle',
+          'year',
+          'airStatus',
+          'totalEpisodes',
+          'releasedEpisodes',
+          'episodeDuration',
+          'airDay',
+          'nextEpisodeDate',
+          'platform',
+          'network',
+          'genres',
+          'cast',
+          'synopsis',
+          'communityRating',
+          'sourceUrl',
+          'sourceTitle',
+          'posterTheme',
+          'fetchedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dramaId',
+          'title',
+          'originalTitle',
+          'year',
+          'airStatus',
+          'totalEpisodes',
+          'releasedEpisodes',
+          'episodeDuration',
+          'airDay',
+          'nextEpisodeDate',
+          'platform',
+          'network',
+          'genres',
+          'cast',
+          'synopsis',
+          'communityRating',
+          'sourceUrl',
+          'sourceTitle',
+          'posterTheme',
+          'fetchedAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.dramaId is string && data.dramaId == dramaId && isValidId(data.dramaId)
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.originalTitle is string && data.originalTitle.size() <= 160
+        && data.year is number && data.year >= 1990 && data.year <= 2035
+        && data.airStatus in ['ongoing', 'upcoming', 'ended']
+        && data.totalEpisodes is number && data.totalEpisodes >= 1 && data.totalEpisodes <= 300
+        && data.releasedEpisodes is number && data.releasedEpisodes >= 0 && data.releasedEpisodes <= 300
+        && data.episodeDuration is string && data.episodeDuration.size() <= 30
+        && data.airDay is string && data.airDay.size() <= 40
+        && data.nextEpisodeDate is string && data.nextEpisodeDate.size() <= 40
+        && data.platform is string && data.platform.size() <= 60
+        && data.network is string && data.network.size() <= 60
+        && data.genres is list && data.genres.size() <= 6 && (data.genres.size() == 0 || data.genres[0] is string)
+        && data.cast is list && data.cast.size() <= 6 && (data.cast.size() == 0 || data.cast[0] is string)
+        && data.synopsis is string && data.synopsis.size() <= 900
+        && data.communityRating is string && data.communityRating.size() <= 12
+        && data.sourceUrl is string && data.sourceUrl.size() <= 500
+        && data.sourceTitle is string && data.sourceTitle.size() <= 120
+        && data.posterTheme is string && data.posterTheme.size() <= 40
+        && data.fetchedAt is string && data.fetchedAt.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    // Strict owner-only PII profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastCatalogSyncAt', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['browserNotificationsEnabled', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'syncIntervalDays', 'updatedAt'])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User's tracked K-Dramas (favorites, progress, "déjà vu" options)
+      match /dramas/{dramaId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(dramaId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dramaId)
+          && isValidUserDrama(incoming(), userId, dramaId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dramaId)
+          && isValidUserDrama(incoming(), userId, dramaId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dramaId == existing().dramaId
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'originalTitle', 'status', 'isFavorite', 'notifyNewEpisodes',
+              'episodesWatched', 'totalEpisodes', 'rating', 'rewatchCount',
+              'completedAt', 'personalNote', 'moodTag', 'airStatus',
+              'nextEpisodeDate', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(dramaId);
+      }
+
+      // User's episode release & AI sync notifications
+      match /alerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidUserAlert(incoming(), userId, alertId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(alertId)
+          && isValidUserAlert(incoming(), userId, alertId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().alertId == existing().alertId
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'message', 'episodeNumber', 'isRead', 'createdDate', 'updatedAt'
+            ])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+      }
+
+      // User's AI-synced K-Drama catalog cache
+      match /catalog/{dramaId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(dramaId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dramaId)
+          && isValidCatalogDrama(incoming(), userId, dramaId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(dramaId)
+          && isValidCatalogDrama(incoming(), userId, dramaId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dramaId == existing().dramaId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'originalTitle', 'year', 'airStatus', 'totalEpisodes',
+            'releasedEpisodes', 'episodeDuration', 'airDay', 'nextEpisodeDate',
+            'platform', 'network', 'genres', 'cast', 'synopsis',
+            'communityRating', 'sourceUrl', 'sourceTitle', 'posterTheme',
+            'fetchedAt', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(dramaId);
+      }
+    }
+  }
+}
