@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
@@ -17,6 +17,7 @@ import { DramaDetailSheet } from './components/DramaDetailSheet';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SignInPromptModal } from './components/SignInPromptModal';
 import { SignOutConfirmModal } from './components/SignOutConfirmModal';
 import { GENRE_FILTERS, HERO_BANNER_IMAGE } from './data/seedCatalog';
 import { useDramatequeStore } from './hooks/useDramatequeStore';
@@ -56,6 +57,13 @@ function DramatequeApp() {
   const [liveResults, setLiveResults] = useState<KdramaItem[]>([]);
   const [isLiveSearching, setIsLiveSearching] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [allowLocalSession, setAllowLocalSession] = useState(false);
+  const [pendingSave, setPendingSave] = useState<{
+    drama: KdramaItem;
+    patch: Parameters<typeof store.saveProgress>[1];
+    actionLabel: string;
+  } | null>(null);
+  const applyPendingAfterAuthRef = useRef(false);
 
   const remainingHours = hoursUntilNextDailySync(store.lastSyncAt);
 
@@ -179,21 +187,62 @@ function DramatequeApp() {
     }
   };
 
+  // Automatically save the pending action to Firestore as soon as the user finishes signing in
+  useEffect(() => {
+    if (!store.user || !pendingSave || !applyPendingAfterAuthRef.current) return;
+    applyPendingAfterAuthRef.current = false;
+    const action = pendingSave;
+    setPendingSave(null);
+    setAllowLocalSession(false);
+    ensureInCatalog(action.drama);
+    void store.saveProgress(action.drama, action.patch);
+  }, [pendingSave, store.user]);
+
+  useEffect(() => {
+    if (store.authError && pendingSave && applyPendingAfterAuthRef.current) {
+      applyPendingAfterAuthRef.current = false;
+      setPendingSave(null);
+    }
+  }, [pendingSave, store.authError]);
+
+  const getSaveActionLabel = (patch: Parameters<typeof store.saveProgress>[1]): string => {
+    if (patch.isFavorite === true) return 'ajouter ce K-Drama à vos favoris';
+    if (patch.isFavorite === false) return 'mettre à jour vos favoris';
+    if (patch.notifyNewEpisodes === true) return 'activer les alertes d’épisodes';
+    if (patch.notifyNewEpisodes === false) return 'mettre à jour vos alertes';
+    if (patch.personalNote !== undefined) return 'sauvegarder votre note personnelle';
+    if (patch.rating !== undefined) return 'enregistrer votre note';
+    if (patch.rewatchCount !== undefined) return 'enregistrer ce revisionnage';
+    if (patch.status === WatchStatus.COMPLETED) return 'marquer cette série « Déjà vu »';
+    if (patch.episodesWatched !== undefined) return 'sauvegarder votre progression';
+    return 'sauvegarder votre suivi';
+  };
+
+  const commitSaveOrPrompt = (drama: KdramaItem, patch: Parameters<typeof store.saveProgress>[1]) => {
+    if (store.user || allowLocalSession) {
+      ensureInCatalog(drama);
+      void store.saveProgress(drama, patch);
+      return;
+    }
+    setPendingSave({
+      drama,
+      patch,
+      actionLabel: getSaveActionLabel(patch),
+    });
+  };
+
   const handleToggleFavorite = (drama: KdramaItem) => {
-    ensureInCatalog(drama);
     const current = Boolean(store.progressMap[drama.dramaId]?.isFavorite);
-    void store.saveProgress(drama, { isFavorite: !current });
+    commitSaveOrPrompt(drama, { isFavorite: !current });
   };
 
   const handleToggleNotify = (drama: KdramaItem) => {
-    ensureInCatalog(drama);
     const current = Boolean(store.progressMap[drama.dramaId]?.notifyNewEpisodes);
-    void store.saveProgress(drama, { notifyNewEpisodes: !current });
+    commitSaveOrPrompt(drama, { notifyNewEpisodes: !current });
   };
 
   const handleSaveProgressFromSheet = (drama: KdramaItem, patch: Parameters<typeof store.saveProgress>[1]) => {
-    ensureInCatalog(drama);
-    void store.saveProgress(drama, patch);
+    commitSaveOrPrompt(drama, patch);
   };
 
   const handleSelectDrama = (drama: KdramaItem) => {
@@ -863,6 +912,32 @@ function DramatequeApp() {
         onConfirm={async () => {
           await store.handleSignOut();
           setShowSignOutConfirm(false);
+          setAllowLocalSession(false);
+        }}
+      />
+
+      <SignInPromptModal
+        open={Boolean(pendingSave)}
+        actionLabel={pendingSave?.actionLabel}
+        dramaTitle={pendingSave?.drama.title}
+        busy={store.authBusy}
+        onSignIn={() => {
+          applyPendingAfterAuthRef.current = true;
+          void store.handleSignIn();
+        }}
+        onContinueLocal={() => {
+          const action = pendingSave;
+          applyPendingAfterAuthRef.current = false;
+          setPendingSave(null);
+          setAllowLocalSession(true);
+          if (action) {
+            ensureInCatalog(action.drama);
+            void store.saveProgress(action.drama, action.patch);
+          }
+        }}
+        onCancel={() => {
+          applyPendingAfterAuthRef.current = false;
+          setPendingSave(null);
         }}
       />
     </div>
